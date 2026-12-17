@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Grabaciones y archivos personales nunca se versionan
+*.webm
+*.mp4
+*.mov
