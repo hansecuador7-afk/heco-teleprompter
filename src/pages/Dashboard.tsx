@@ -56,7 +56,9 @@ export default function Dashboard() {
         <div>
           <p className="eyebrow">HECOtelempromter</p>
           <h1>{greeting()}</h1>
-          <p className="muted">Escribe, lee y graba tus videos desde este dispositivo. Todo se guarda localmente.</p>
+          <p className="muted">
+            Te saluda Hans. Graba tu video de la manera más fácil posible, sin limitaciones de cantidad de texto.
+          </p>
         </div>
         <button className="btn btn-primary" onClick={newScript}>
           <Icon name="plus" /> Nuevo guion
