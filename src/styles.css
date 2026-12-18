@@ -641,6 +641,59 @@ textarea {
 .review-actions { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .review-actions .btn { justify-content: center; }
 
+/* Descarga y conversión de formatos */
+.export-box { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.export-box h2 { margin: 0; font-size: 1.05rem; }
+.export-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.export-option {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.export-option.is-original { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.export-option-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.export-option-head .badge { text-transform: none; white-space: nowrap; }
+.export-option p { margin: 0; }
+.export-option .btn { margin-top: 6px; justify-content: center; }
+.export-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.export-progress p { margin: 0; }
+.export-progress .progress.static { cursor: default; }
+.export-progress .btn { align-self: flex-start; margin-top: 0; }
+.export-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+}
+.export-result-head { display: flex; gap: 8px; align-items: flex-start; }
+.export-result-head strong { overflow-wrap: anywhere; }
+.export-result-head p { margin: 2px 0 0; }
+.export-result-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ok) 20%, transparent);
+  color: var(--ok);
+}
+.export-result .row-center { justify-content: flex-start; gap: 8px; }
+
 /* ---------- Ajustes ---------- */
 
 .settings { max-width: 820px; }

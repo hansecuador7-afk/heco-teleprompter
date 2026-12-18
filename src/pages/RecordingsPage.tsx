@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Icon } from '../components/Icons';
 import { Dialog, Empty } from '../components/ui';
 import { deleteRecording, getAllRecordingMeta, getRecordingBlob, getStorageEstimate } from '../lib/db';
-import { downloadBlob } from '../lib/download';
+import { recordingFileName, saveBlob } from '../lib/download';
 import { formatBytes, formatDate, formatDuration } from '../lib/text';
 import { useToast } from '../state/ToastContext';
 import type { RecordingMeta } from '../types';
@@ -13,6 +13,7 @@ export default function RecordingsPage() {
   const [items, setItems] = useState<RecordingMeta[] | null>(null);
   const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null);
   const [deleting, setDeleting] = useState<RecordingMeta | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -30,12 +31,21 @@ export default function RecordingsPage() {
   }, [load]);
 
   async function download(r: RecordingMeta) {
-    const blob = await getRecordingBlob(r.id);
-    if (!blob) {
-      toast.show('El archivo de esta grabación ya no está disponible.', 'error');
-      return;
+    if (downloadingId) return;
+    setDownloadingId(r.id);
+    try {
+      const blob = await getRecordingBlob(r.id);
+      if (!blob) {
+        toast.show('El archivo de esta grabación ya no está disponible.', 'error');
+        return;
+      }
+      const how = await saveBlob(blob, recordingFileName(r.name, r.extension));
+      if (how === 'tab') toast.show('El video se abrió en otra pestaña. Usa Compartir → Guardar video.', 'info');
+    } catch {
+      toast.show('No se pudo descargar la grabación. Inténtalo de nuevo.', 'error');
+    } finally {
+      setDownloadingId(null);
     }
-    downloadBlob(blob, `${r.name}.${r.extension}`);
   }
 
   async function confirmDelete() {
@@ -56,7 +66,8 @@ export default function RecordingsPage() {
         <div>
           <h1>Mis grabaciones</h1>
           <p className="muted">
-            Los videos se guardan solo en este dispositivo y nunca se suben a ningún servidor.
+            Los videos se guardan solo en este dispositivo y nunca se suben a ningún servidor. Ábrelos con “Ver” para
+            descargarlos también en MP4, WebM o solo audio WAV.
             {storage && storage.quota > 0 && ` Espacio del navegador usado: ${formatBytes(storage.usage)} de ${formatBytes(storage.quota)}.`}
           </p>
         </div>
@@ -88,8 +99,8 @@ export default function RecordingsPage() {
                 <Link to={`/grabaciones/${r.id}`} className="btn btn-sm">
                   <Icon name="play" size={14} /> Ver
                 </Link>
-                <button className="btn btn-sm" onClick={() => void download(r)}>
-                  <Icon name="download" size={16} /> Descargar
+                <button className="btn btn-sm" onClick={() => void download(r)} disabled={downloadingId !== null}>
+                  <Icon name="download" size={16} /> {downloadingId === r.id ? 'Preparando…' : 'Descargar'}
                 </button>
                 <button className="btn btn-sm btn-ghost danger" onClick={() => setDeleting(r)}>
                   <Icon name="trash" size={16} /> Eliminar
