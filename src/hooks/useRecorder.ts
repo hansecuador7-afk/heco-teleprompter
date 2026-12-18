@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { extensionFromMime, isRecorderSupported, type FormatOption } from '../lib/media';
+import { isWebCodecsRecordingSupported, startWebCodecsRecording, type WebCodecsRecorder } from '../lib/webcodecsRecorder';
 import { saveRecording } from '../lib/db';
 import { newId } from '../lib/text';
 import type { RecordingMeta } from '../types';
@@ -52,6 +53,8 @@ export function useRecorder() {
 
   const stateRef = useRef<RecorderState>('idle');
   const recRef = useRef<MediaRecorder | null>(null);
+  const wcRef = useRef<WebCodecsRecorder | null>(null);
+  const startingRef = useRef(false);
   const chunksRef = useRef<Blob[]>([]);
   const optsRef = useRef<StartOptions | null>(null);
   const accumRef = useRef(0);
@@ -78,12 +81,10 @@ export function useRecorder() {
     return () => window.clearInterval(id);
   }, [state, elapsedNow]);
 
-  const finalize = useCallback(async (rec: MediaRecorder, opts: StartOptions, elapsed: number, frames: number) => {
+  /** Guarda el video en IndexedDB con sus metadatos. */
+  const persist = useCallback(async (blob: Blob, mime: string, opts: StartOptions, elapsed: number, frames: number) => {
     stopFramesRef.current?.();
     stopFramesRef.current = null;
-    const mime = rec.mimeType || opts.format.mime;
-    const blob = new Blob(chunksRef.current, { type: mime.split(';')[0] });
-    chunksRef.current = [];
     if (blob.size === 0) throw new Error('La grabación no contiene datos.');
     const ext = extensionFromMime(mime);
     const durationMs = Math.round(elapsed);
@@ -108,14 +109,66 @@ export function useRecorder() {
     return meta;
   }, []);
 
-  const start = useCallback(
-    (opts: StartOptions) => {
-      if (!isRecorderSupported()) throw new Error('Este navegador no soporta la grabación de video.');
-      if (stateRef.current !== 'idle') return;
+  const finalize = useCallback(async (rec: MediaRecorder, opts: StartOptions, elapsed: number, frames: number) => {
+    const mime = rec.mimeType || opts.format.mime;
+    const blob = new Blob(chunksRef.current, { type: mime.split(';')[0] });
+    chunksRef.current = [];
+    return persist(blob, mime, opts, elapsed, frames);
+  }, [persist]);
 
+  const start = useCallback(
+    async (opts: StartOptions) => {
+      if (stateRef.current !== 'idle' || startingRef.current) return;
+      if (!isWebCodecsRecordingSupported() && !isRecorderSupported()) {
+        throw new Error('Este navegador no soporta la grabación de video.');
+      }
+
+      startingRef.current = true;
       chunksRef.current = [];
       optsRef.current = opts;
       setError(null);
+
+      // MP4 se graba con WebCodecs (H.264/AAC) para obtener cuadros a intervalo fijo,
+      // duración real e índice al inicio: así los editores no se traban.
+      let wc: WebCodecsRecorder | null = null;
+      if (opts.format.ext === 'mp4' && isWebCodecsRecordingSupported()) {
+        try {
+          wc = await startWebCodecsRecording({
+            stream: opts.stream,
+            width: opts.width,
+            height: opts.height,
+            fps: opts.requestedFps,
+            videoBitrate: opts.videoBitrate,
+          });
+        } catch (e) {
+          if (!isRecorderSupported()) {
+            startingRef.current = false;
+            optsRef.current = null;
+            throw e instanceof Error ? e : new Error('No se pudo iniciar la grabación.');
+          }
+          wc = null;
+        }
+      } else if (!isRecorderSupported()) {
+        startingRef.current = false;
+        optsRef.current = null;
+        throw new Error('Este navegador no soporta la grabación de video.');
+      }
+
+      if (wc) {
+        wcRef.current = wc;
+        startingRef.current = false;
+        framesRef.current = 0;
+        accumRef.current = 0;
+        segStartRef.current = performance.now();
+        if (opts.preview) {
+          stopFramesRef.current = countFrames(opts.preview, () => {
+            if (stateRef.current === 'recording') framesRef.current++;
+          });
+        }
+        setElapsedMs(0);
+        setRecState('recording');
+        return;
+      }
 
       let rec: MediaRecorder;
       try {
@@ -171,6 +224,7 @@ export function useRecorder() {
       };
 
       recRef.current = rec;
+      startingRef.current = false;
       framesRef.current = 0;
       accumRef.current = 0;
       segStartRef.current = performance.now();
@@ -183,22 +237,28 @@ export function useRecorder() {
       setElapsedMs(0);
       setRecState('recording');
     },
-    [elapsedNow, finalize, setRecState],
+    [elapsedNow, finalize, setRecState, persist],
   );
 
   const pause = useCallback(() => {
+    if (stateRef.current !== 'recording') return;
+    const wc = wcRef.current;
     const rec = recRef.current;
-    if (!rec || stateRef.current !== 'recording') return;
-    rec.pause();
+    if (!wc && !rec) return;
+    if (wc) wc.pause();
+    else rec!.pause();
     accumRef.current = elapsedNow();
     setRecState('paused');
     setElapsedMs(accumRef.current);
   }, [elapsedNow, setRecState]);
 
   const resume = useCallback(() => {
+    if (stateRef.current !== 'paused') return;
+    const wc = wcRef.current;
     const rec = recRef.current;
-    if (!rec || stateRef.current !== 'paused') return;
-    rec.resume();
+    if (!wc && !rec) return;
+    if (wc) wc.resume();
+    else rec!.resume();
     segStartRef.current = performance.now();
     setRecState('recording');
   }, [setRecState]);
@@ -206,8 +266,43 @@ export function useRecorder() {
   const stop = useCallback(
     () =>
       new Promise<RecordingMeta>((resolve, reject) => {
+        if (stateRef.current !== 'recording' && stateRef.current !== 'paused') {
+          reject(new Error('No hay una grabación en curso.'));
+          return;
+        }
+
+        const wc = wcRef.current;
+        if (wc) {
+          const current = optsRef.current;
+          const elapsed = elapsedNow();
+          const frames = framesRef.current;
+          wcRef.current = null;
+          optsRef.current = null;
+          if (!current) {
+            reject(new Error('No hay una grabación en curso.'));
+            return;
+          }
+          stopFramesRef.current?.();
+          stopFramesRef.current = null;
+          setRecState('saving');
+          wc.stop()
+            .then((res) => persist(res.blob, res.mime, current, elapsed, frames))
+            .then(
+              (meta) => {
+                setRecState('idle');
+                setElapsedMs(0);
+                resolve(meta);
+              },
+              (err: unknown) => {
+                setRecState('idle');
+                reject(err instanceof Error ? err : new Error('No se pudo guardar la grabación.'));
+              },
+            );
+          return;
+        }
+
         const rec = recRef.current;
-        if (!rec || (stateRef.current !== 'recording' && stateRef.current !== 'paused')) {
+        if (!rec) {
           reject(new Error('No hay una grabación en curso.'));
           return;
         }
@@ -215,7 +310,7 @@ export function useRecorder() {
         rejectRef.current = reject;
         rec.stop();
       }),
-    [],
+    [elapsedNow, persist, setRecState],
   );
 
   /** Detiene y guarda la grabación si la pantalla se cierra mientras se graba. */
@@ -238,7 +333,9 @@ export function useRecorder() {
     pause,
     resume,
     stop,
-    canPause: typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.prototype.pause === 'function',
+    canPause:
+      (typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.prototype.pause === 'function') ||
+      isWebCodecsRecordingSupported(),
     onAutoStopRef,
     setError,
   };

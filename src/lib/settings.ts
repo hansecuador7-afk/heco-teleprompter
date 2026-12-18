@@ -106,7 +106,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     audioDeviceId: '',
     facing: 'user',
     height: 1080,
-    fps: 60,
+    fps: 30,
     format: 'auto',
     bitrateMbps: 0,
     countdown: true,

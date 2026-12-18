@@ -139,7 +139,7 @@ function Studio({ script, scripts }: { script: Script | undefined; scripts: Scri
     }
 
     try {
-      rec.start({
+      await rec.start({
         stream: camera.stream,
         preview: videoRef.current,
         format,

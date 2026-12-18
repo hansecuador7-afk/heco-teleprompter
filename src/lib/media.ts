@@ -49,14 +49,11 @@ export function supportedFormats(): FormatOption[] {
   return FORMAT_CANDIDATES.filter((f) => MediaRecorder.isTypeSupported(f.mime));
 }
 
-export function prefersMp4(): boolean {
-  const ua = navigator.userAgent;
-  const apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-  const safari = /Safari/.test(ua) && !/Chrome|Chromium|Android|Edg|OPR/.test(ua);
-  return apple || safari;
-}
-
-/** Elige el formato: preferencia del usuario si existe; si no, MP4 en Apple (reproducible) o WebM. */
+/**
+ * Elige el formato: preferencia del usuario si existe. En automático se prefiere MP4
+ * (H.264/AAC), que es el estándar que mejor abren los editores de video; si el navegador
+ * no puede grabarlo, se usa WebM.
+ */
 export function pickFormat(pref: FormatPref): FormatOption | null {
   const all = supportedFormats();
   if (all.length === 0) return null;
@@ -64,11 +61,8 @@ export function pickFormat(pref: FormatPref): FormatOption | null {
     const match = all.find((f) => f.ext === pref);
     if (match) return match;
   }
-  if (prefersMp4()) {
-    const mp4 = all.find((f) => f.ext === 'mp4');
-    if (mp4) return mp4;
-  }
-  return all[0];
+  const mp4 = all.find((f) => f.ext === 'mp4');
+  return mp4 ?? all[0];
 }
 
 export function extensionFromMime(mime: string): 'webm' | 'mp4' {

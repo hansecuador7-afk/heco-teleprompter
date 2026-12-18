@@ -96,11 +96,12 @@ export function StudioPrefsEditor({
 
       <Field label="Formato" hint={formats.length ? undefined : 'Sin formatos compatibles'}>
         <select className="select" value={prefs.format} disabled={disabled} onChange={(e) => onChange({ format: e.target.value as FormatPref })}>
-          <option value="auto">Automático (recomendado)</option>
+          <option value="auto">Automático (MP4 recomendado)</option>
           {formats.some((f) => f.ext === 'webm') && <option value="webm">WebM</option>}
           {formats.some((f) => f.ext === 'mp4') && <option value="mp4">MP4</option>}
         </select>
       </Field>
+      <p className="muted small">MP4 (H.264 + AAC) es el formato más compatible con editores de video, móviles y redes sociales.</p>
 
       <Field
         label="Tasa de bits (Mbps)"

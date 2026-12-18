@@ -10,6 +10,7 @@
  * Variables opcionales: CHROME_PATH (ruta a Chrome/Chromium/Edge) y HEADED=1 para ver la ventana.
  */
 import { chromium } from 'playwright-core';
+import { spawnSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -103,6 +104,56 @@ function assertMediaFile(buf, ext) {
     check('WAV dura aproximadamente lo grabado', info.wav.seconds > 1.5 && info.wav.seconds < 60, `${info.wav.seconds} s`);
   }
   return info;
+}
+
+/**
+ * Analiza el video con ffprobe si está instalado. Devuelve null cuando no lo está
+ * (por ejemplo, en un equipo sin FFmpeg), para que la prueba siga funcionando.
+ */
+function probeVideoWithFfmpeg(buf, ext) {
+  const available = spawnSync('ffprobe', ['-version'], { encoding: 'utf8' });
+  if (available.error || available.status !== 0) return null;
+  const file = path.join(os.tmpdir(), `heco-probe-${process.pid}-${Date.now()}.${ext}`);
+  fs.writeFileSync(file, buf);
+  try {
+    const meta = spawnSync(
+      'ffprobe',
+      [
+        '-v', 'error',
+        '-select_streams', 'v:0',
+        '-show_entries', 'stream=codec_name,avg_frame_rate,r_frame_rate,nb_frames,duration',
+        '-show_entries', 'format=duration',
+        '-of', 'json',
+        file,
+      ],
+      { encoding: 'utf8' },
+    );
+    const frames = spawnSync(
+      'ffprobe',
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', file],
+      { encoding: 'utf8' },
+    );
+    const json = JSON.parse(meta.stdout || '{}');
+    const stream = json.streams?.[0] ?? {};
+    const ts = (frames.stdout || '')
+      .trim()
+      .split(/\r?\n/)
+      .map(Number)
+      .filter((n) => Number.isFinite(n));
+    const deltas = ts.slice(1).map((v, i) => v - ts[i]);
+    const [num, den] = String(stream.avg_frame_rate || '0/1').split('/').map(Number);
+    const avgFps = den ? num / den : 0;
+    return {
+      codec: stream.codec_name,
+      avgFps: Math.round(avgFps * 100) / 100,
+      frames: ts.length,
+      duration: Number(json.format?.duration ?? stream.duration ?? 0),
+      maxDelta: deltas.length ? Math.max(...deltas) : Infinity,
+      medianDelta: deltas.length ? [...deltas].sort((a, b) => a - b)[Math.floor(deltas.length / 2)] : Infinity,
+    };
+  } finally {
+    fs.unlinkSync(file);
+  }
 }
 
 async function inspectMediaInPage(page, buf, mime) {
@@ -222,7 +273,13 @@ async function main() {
     const badge = page.locator('.rec-badge');
     await badge.waitFor({ state: 'visible', timeout: 15000 });
     await page.waitForFunction(() => document.querySelector('.rec-badge')?.textContent?.includes('REC'), null, { timeout: 5000 });
-    await page.waitForTimeout(3200);
+    await page.waitForTimeout(1200);
+    await page.getByRole('button', { name: 'Pausar grabación' }).click();
+    await page.waitForTimeout(900);
+    const pausedText = (await badge.textContent()) ?? '';
+    check('La pausa se muestra en el indicador', /PAUSA/.test(pausedText), pausedText.trim());
+    await page.getByRole('button', { name: 'Reanudar grabación' }).click();
+    await page.waitForTimeout(1600);
     const recText = (await badge.textContent()) ?? '';
     check('La grabación avanza y muestra REC', /REC/.test(recText), recText.trim());
 
@@ -232,63 +289,79 @@ async function main() {
     const heading = page.locator('h1');
     const recName = (await heading.textContent()) ?? '';
     check('La grabación se guarda y abre su ficha', recName.startsWith('Grabación'), recName);
-    await page.getByRole('button', { name: /^Descargar WEBM$/ }).waitFor({ state: 'visible', timeout: 15000 });
+    await page.getByRole('button', { name: /^Descargar MP4$/ }).waitFor({ state: 'visible', timeout: 15000 });
     await page.waitForFunction(() => {
-      const b = [...document.querySelectorAll('.export-option button')].find((x) => /Descargar WEBM/.test(x.textContent || ''));
+      const b = [...document.querySelectorAll('.export-option button')].find((x) => /Descargar MP4/.test(x.textContent || ''));
       return !!b && !b.disabled;
     }, null, { timeout: 15000 });
 
     const optionTitles = await page.locator('.export-option-head strong').allTextContents();
-    check('Se ofrecen WEBM original, MP4 y Audio WAV', JSON.stringify(optionTitles) === JSON.stringify(['WEBM original', 'MP4', 'Audio WAV']), optionTitles.join(' | '));
+    check('Se ofrecen MP4 original, WebM y Audio WAV', JSON.stringify(optionTitles) === JSON.stringify(['MP4 original', 'WebM', 'Audio WAV']), optionTitles.join(' | '));
     const shownDuration = await page.evaluate(() => {
       const row = [...document.querySelectorAll('.info-row')].find((r) => r.querySelector('dt')?.textContent === 'Duración');
       const parts = (row?.querySelector('dd')?.textContent ?? '0:00').split(':').map(Number).reverse();
       return (parts[0] || 0) + (parts[1] || 0) * 60 + (parts[2] || 0) * 3600;
     });
 
-    // 2. Descargar el original desde la ficha
-    let [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: /^Descargar WEBM$/ }).click()]);
+    // 2. Descargar el original (MP4 H.264/AAC grabado con WebCodecs)
+    let [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: /^Descargar MP4$/ }).click()]);
     check('La descarga del original no se queda colgada', (await download.failure()) === null);
-    const webmName = download.suggestedFilename();
-    const webmPath = await download.path();
-    const webmBuf = fs.readFileSync(webmPath);
-    check('Nombre de archivo válido en todos los sistemas', /\.webm$/.test(webmName) && !/[\\/:*?"<>|]/.test(webmName), webmName);
-    assertMediaFile(webmBuf, 'webm');
-    const webmInfo = await inspectMediaInPage(page, webmBuf, 'video/webm');
-    check('El WEBM descargado se reproduce con imagen y sonido', webmInfo.width > 0 && webmInfo.height > 0 && webmInfo.frameStd > 2 && webmInfo.audio?.rms > 0.001, JSON.stringify(webmInfo));
-    const baseName = webmName.replace(/\.webm$/, '');
+    const origName = download.suggestedFilename();
+    const origPath = await download.path();
+    const origBuf = fs.readFileSync(origPath);
+    check('Nombre de archivo válido en todos los sistemas', /\.mp4$/.test(origName) && !/[\\/:*?"<>|]/.test(origName), origName);
+    check('El MP4 grabado es H.264 + AAC', origBuf.includes(Buffer.from('avc1', 'latin1')) && origBuf.includes(Buffer.from('mp4a', 'latin1')) && origBuf.indexOf('moov') < origBuf.indexOf('mdat'), `${origBuf.length} bytes`);
+    const origInfo = await inspectMediaInPage(page, origBuf, 'video/mp4');
+    check(
+      'El MP4 grabado se reproduce con imagen y sonido',
+      origInfo.width > 0 && origInfo.height > 0 && origInfo.frameStd > 2 && origInfo.audio?.rms > 0.001 && origInfo.audio?.error === undefined,
+      JSON.stringify(origInfo),
+    );
+    check('La duración del MP4 es finita y coincide con lo grabado', typeof origInfo.duration === 'number' && Math.abs(origInfo.duration - shownDuration) <= 1, `${origInfo.duration} s vs ficha ${shownDuration} s`);
+    const origProbe = probeVideoWithFfmpeg(origBuf, 'mp4');
+    if (origProbe) {
+      const frameDur = 1 / origProbe.avgFps;
+      check(
+        'El video grabado es H.264 de tasa fija (sin saltos de tiempo)',
+        origProbe.codec === 'h264' && origProbe.frames > 30 && origProbe.maxDelta <= frameDur * 1.5,
+        JSON.stringify(origProbe),
+      );
+    } else {
+      console.log('AVISO  ffprobe no está instalado; se omite la comprobación de tasa fija');
+    }
+    const baseName = origName.replace(/\.mp4$/, '');
 
     // 3. Cancelar una conversión a mitad
     let downloadCount = 0;
     page.on('download', () => downloadCount++);
-    await page.getByRole('button', { name: /^Convertir a MP4$/ }).click();
+    await page.getByRole('button', { name: /^Convertir a WebM$/ }).click();
     await page.locator('.export-progress').waitFor({ state: 'visible', timeout: 10000 });
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(250);
     await page.getByRole('button', { name: 'Cancelar conversión' }).click();
     await page.locator('.export-progress').waitFor({ state: 'hidden', timeout: 10000 });
     await page.waitForTimeout(900);
     const cancelToast = await page.locator('.toast, [role="status"]').allTextContents();
-    check('Cancelar la conversión no descarga nada y reactiva los botones', !cancelToast.some((t) => /Descarga iniciada/.test(t)) && (await page.getByRole('button', { name: /^Convertir a MP4$/ }).isEnabled()));
-    const beforeMp4Downloads = downloadCount;
+    check('Cancelar la conversión no descarga nada y reactiva los botones', !cancelToast.some((t) => /Descarga iniciada/.test(t)) && (await page.getByRole('button', { name: /^Convertir a WebM$/ }).isEnabled()));
+    const beforeWebmDownloads = downloadCount;
 
-    // 4. Convertir a MP4: descarga automática, resultado reutilizable
-    [download] = await Promise.all([page.waitForEvent('download', { timeout: 40000 }), page.getByRole('button', { name: /^Convertir a MP4$/ }).click()]);
-    check('La conversión a MP4 descarga el archivo automáticamente', (await download.failure()) === null && downloadCount === beforeMp4Downloads + 1);
-    const mp4Name = download.suggestedFilename();
-    const mp4Path = await download.path();
-    const mp4Buf = fs.readFileSync(mp4Path);
-    check('El MP4 conserva el nombre base saneado', mp4Name === `${baseName}.mp4`, mp4Name);
-    assertMediaFile(mp4Buf, 'mp4');
-    const mp4Info = await inspectMediaInPage(page, mp4Buf, 'video/mp4');
-    check('El MP4 se reproduce con imagen y audio (H.264/AAC)', mp4Info.width > 0 && mp4Info.height > 0 && mp4Info.frameStd > 2 && mp4Info.audio?.rms > 0.001 && mp4Info.audio?.error === undefined, JSON.stringify(mp4Info));
+    // 4. Convertir a WebM: descarga automática, resultado reutilizable
+    [download] = await Promise.all([page.waitForEvent('download', { timeout: 40000 }), page.getByRole('button', { name: /^Convertir a WebM$/ }).click()]);
+    check('La conversión a WebM descarga el archivo automáticamente', (await download.failure()) === null && downloadCount === beforeWebmDownloads + 1);
+    const webmName = download.suggestedFilename();
+    const webmPath = await download.path();
+    const webmBuf = fs.readFileSync(webmPath);
+    check('El WebM conserva el nombre base saneado', webmName === `${baseName}.webm`, webmName);
+    assertMediaFile(webmBuf, 'webm');
+    const webmInfo = await inspectMediaInPage(page, webmBuf, 'video/webm');
+    check('El WebM convertido se reproduce con imagen y sonido', webmInfo.width > 0 && webmInfo.height > 0 && webmInfo.frameStd > 2 && webmInfo.audio?.rms > 0.001 && webmInfo.audio?.error === undefined, JSON.stringify(webmInfo));
     await page.locator('.export-result').waitFor({ state: 'visible', timeout: 10000 });
     const resultText = (await page.locator('.export-result').textContent()) ?? '';
-    check('La ficha muestra el MP4 listo para volver a descargar', resultText.includes(`${baseName}.mp4`) && /Descargar de nuevo/.test(resultText), resultText.replace(/\s+/g, ' ').trim());
-    await page.screenshot({ path: path.join(shotDir, 'detalle-mp4.png'), fullPage: true });
+    check('La ficha muestra el WebM listo para volver a descargar', resultText.includes(`${baseName}.webm`) && /Descargar de nuevo/.test(resultText), resultText.replace(/\s+/g, ' ').trim());
+    await page.screenshot({ path: path.join(shotDir, 'detalle-webm.png'), fullPage: true });
 
-    // 5. Descargar de nuevo el MP4 desde el resultado
+    // 5. Descargar de nuevo el WebM desde el resultado
     [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: /Descargar de nuevo/ }).click()]);
-    check('Volver a descargar el MP4 funciona y conserva el tamaño', (await download.failure()) === null && download.suggestedFilename() === mp4Name && fs.statSync(await download.path()).size === mp4Buf.length);
+    check('Volver a descargar el WebM funciona y conserva el tamaño', (await download.failure()) === null && download.suggestedFilename() === webmName && fs.statSync(await download.path()).size === webmBuf.length);
 
     // 6. Extraer audio WAV
     [download] = await Promise.all([page.waitForEvent('download', { timeout: 25000 }), page.getByRole('button', { name: /Extraer audio WAV/ }).click()]);
@@ -312,21 +385,21 @@ async function main() {
     [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), item.getByRole('button', { name: /Descargar/ }).click()]);
     const listName = download.suggestedFilename();
     const listBuf = fs.readFileSync(await download.path());
-    check('Descargar desde la lista funciona a la primera sin colgarse', (await download.failure()) === null && listName === webmName && listBuf.length === webmBuf.length, `${listName} · ${listBuf.length} bytes`);
+    check('Descargar desde la lista funciona a la primera sin colgarse', (await download.failure()) === null && listName === origName && listBuf.length === origBuf.length, `${listName} · ${listBuf.length} bytes`);
 
     // 8. Recargar la ficha (lee el video de IndexedDB) y descargar el original de nuevo
     await item.getByRole('link', { name: 'Ver' }).click();
     await page.waitForURL(/#\/grabaciones\/rec_/);
-    await page.getByRole('button', { name: /^Descargar WEBM$/ }).waitFor({ state: 'visible', timeout: 15000 });
+    await page.getByRole('button', { name: /^Descargar MP4$/ }).waitFor({ state: 'visible', timeout: 15000 });
     await page.reload();
-    await page.getByRole('button', { name: /^Descargar WEBM$/ }).waitFor({ state: 'visible', timeout: 15000 });
+    await page.getByRole('button', { name: /^Descargar MP4$/ }).waitFor({ state: 'visible', timeout: 15000 });
     await page.waitForFunction(() => {
-      const b = [...document.querySelectorAll('.export-option button')].find((x) => /Descargar WEBM/.test(x.textContent || ''));
+      const b = [...document.querySelectorAll('.export-option button')].find((x) => /Descargar MP4/.test(x.textContent || ''));
       return !!b && !b.disabled;
     }, null, { timeout: 15000 });
-    [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: /^Descargar WEBM$/ }).click()]);
+    [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.getByRole('button', { name: /^Descargar MP4$/ }).click()]);
     const reloadBuf = fs.readFileSync(await download.path());
-    check('Tras recargar la ficha, la descarga del original sigue funcionando', (await download.failure()) === null && reloadBuf.length === webmBuf.length && download.suggestedFilename() === webmName);
+    check('Tras recargar la ficha, la descarga del original sigue funcionando', (await download.failure()) === null && reloadBuf.length === origBuf.length && download.suggestedFilename() === origName);
 
     // 9. Comprobar el diseño en móvil (vertical)
     await page.setViewportSize({ width: 390, height: 844 });
@@ -335,12 +408,12 @@ async function main() {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     check('La ficha no desborda horizontalmente en móvil (390 px)', !overflow);
 
-    // 10. Grabar directamente en MP4 y convertir a WebM (dirección inversa)
+    // 10. Grabar en WebM (respaldo con MediaRecorder) y convertir a MP4 (dirección inversa)
     await page.setViewportSize({ width: 1280, height: 1000 });
     await page.evaluate(() => {
       const key = 'heco-teleprompter:settings';
       const cur = JSON.parse(localStorage.getItem(key) || '{}');
-      cur.studio = { ...(cur.studio || {}), format: 'mp4', countdown: false };
+      cur.studio = { ...(cur.studio || {}), format: 'webm', countdown: false };
       localStorage.setItem(key, JSON.stringify(cur));
     });
     await page.goto(`${base}#/estudio`);
@@ -357,19 +430,27 @@ async function main() {
     await page.getByRole('button', { name: 'Finalizar grabación' }).click();
     await page.waitForURL(/#\/grabaciones\/rec_/, { timeout: 20000 });
     await page.waitForFunction(() => {
-      const b = [...document.querySelectorAll('.export-option button')].find((x) => /Convertir a WebM/.test(x.textContent || ''));
+      const b = [...document.querySelectorAll('.export-option button')].find((x) => /Convertir a MP4/.test(x.textContent || ''));
       return !!b && !b.disabled;
     }, null, { timeout: 15000 });
-    const mp4Titles = await page.locator('.export-option-head strong').allTextContents();
-    check('Al grabar en MP4 se ofrecen MP4 original, WebM y Audio WAV', JSON.stringify(mp4Titles) === JSON.stringify(['MP4 original', 'WebM', 'Audio WAV']), mp4Titles.join(' | '));
-    [download] = await Promise.all([page.waitForEvent('download', { timeout: 40000 }), page.getByRole('button', { name: /^Convertir a WebM$/ }).click()]);
-    check('La conversión MP4 → WebM descarga automáticamente', (await download.failure()) === null);
-    const webmConvName = download.suggestedFilename();
-    const webmConvBuf = fs.readFileSync(await download.path());
-    check('El WebM convertido lleva extensión .webm', /\.webm$/.test(webmConvName) && !/[\\/:*?"<>|]/.test(webmConvName), webmConvName);
-    assertMediaFile(webmConvBuf, 'webm');
-    const webmConvInfo = await inspectMediaInPage(page, webmConvBuf, 'video/webm');
-    check('El WebM convertido se reproduce con imagen y audio', webmConvInfo.width > 0 && webmConvInfo.height > 0 && webmConvInfo.frameStd > 2 && webmConvInfo.audio?.rms > 0.001 && webmConvInfo.audio?.error === undefined, JSON.stringify(webmConvInfo));
+    const webmTitles = await page.locator('.export-option-head strong').allTextContents();
+    check('Al grabar en WebM se ofrecen WEBM original, MP4 y Audio WAV', JSON.stringify(webmTitles) === JSON.stringify(['WEBM original', 'MP4', 'Audio WAV']), webmTitles.join(' | '));
+    [download] = await Promise.all([page.waitForEvent('download', { timeout: 40000 }), page.getByRole('button', { name: /^Convertir a MP4$/ }).click()]);
+    check('La conversión WebM → MP4 descarga automáticamente', (await download.failure()) === null);
+    const mp4ConvName = download.suggestedFilename();
+    const mp4ConvBuf = fs.readFileSync(await download.path());
+    check('El MP4 convertido lleva extensión .mp4', /\.mp4$/.test(mp4ConvName) && !/[\\/:*?"<>|]/.test(mp4ConvName), mp4ConvName);
+    assertMediaFile(mp4ConvBuf, 'mp4');
+    const mp4ConvInfo = await inspectMediaInPage(page, mp4ConvBuf, 'video/mp4');
+    check('El MP4 convertido se reproduce con imagen y audio', mp4ConvInfo.width > 0 && mp4ConvInfo.height > 0 && mp4ConvInfo.frameStd > 2 && mp4ConvInfo.audio?.rms > 0.001 && mp4ConvInfo.audio?.error === undefined, JSON.stringify(mp4ConvInfo));
+    const convProbe = probeVideoWithFfmpeg(mp4ConvBuf, 'mp4');
+    if (convProbe) {
+      check(
+        'El MP4 convertido es H.264 de tasa fija (sin saltos de tiempo)',
+        convProbe.codec === 'h264' && convProbe.frames > 30 && convProbe.maxDelta <= (1 / convProbe.avgFps) * 1.5,
+        JSON.stringify(convProbe),
+      );
+    }
 
     check('Sin errores de JavaScript en la consola', errors.length === 0, errors.slice(0, 5).join(' | '));
     console.log(`\nCapturas en: ${shotDir}`);

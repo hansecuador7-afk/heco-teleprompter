@@ -1,15 +1,29 @@
 /**
  * Exportación de grabaciones a otros formatos, todo en el dispositivo.
  *
- * - Video (MP4 ↔ WebM): se reproduce la grabación en un <video> oculto y se captura en
- *   tiempo real con `captureStream()` + `MediaRecorder`. Tarda aproximadamente lo que dura
- *   el video, no sube nada a ningún servidor y no necesita librerías externas.
+ * - Video (MP4 ↔ WebM): se decodifica y se vuelve a codificar con Mediabunny (WebCodecs),
+ *   que produce un archivo de tasa de cuadros constante y con el índice al principio, sin
+ *   subir nada a ningún servidor. Si el navegador no puede usar WebCodecs, se recurre a
+ *   reproducir la grabación en un <video> oculto y recapturarla en tiempo real con
+ *   `captureStream()` + `MediaRecorder` (tarda aproximadamente lo que dura el video).
  * - Audio WAV: se decodifica la pista de audio con Web Audio y se escribe un WAV PCM de
  *   16 bits (sin pérdida) con `encodeWav`.
  *
  * Los formatos de video solo se ofrecen si el navegador declara soportarlos; además, si un
  * códec concreto falla o produce un archivo vacío, se prueba el siguiente candidato.
  */
+
+import {
+  ALL_FORMATS,
+  BlobSource,
+  BufferTarget,
+  Conversion,
+  Input,
+  Mp4OutputFormat,
+  Output,
+  Quality,
+  WebMOutputFormat,
+} from 'mediabunny';
 
 export type VideoExportExt = 'mp4' | 'webm';
 export type ExportFormat = 'original' | VideoExportExt | 'wav';
@@ -377,10 +391,99 @@ async function convertOnce(srcBlob: Blob, o: ConvertOnceOptions): Promise<Blob> 
 }
 
 /**
- * Convierte una grabación a MP4 o WebM (reproducción + recaptura en tiempo real).
- * Prueba los códecs candidatos en orden hasta que uno produzca un archivo válido.
+ * Convierte el video con Mediabunny (decodifica, reencodea y multiplexa en un MP4/WebM
+ * estándar). Se usa primero porque produce archivos con tasa de cuadros constante e
+ * índice correcto, mucho más manejables en editores que los de MediaRecorder.
+ */
+async function convertWithMediabunny(srcBlob: Blob, o: ConvertVideoOptions): Promise<Blob> {
+  const { signal } = o;
+  if (signal?.aborted) throw abortError();
+
+  const input = new Input({ source: new BlobSource(srcBlob), formats: ALL_FORMATS });
+  const videoTrack = await input.getPrimaryVideoTrack();
+  if (!videoTrack) throw new Error('La grabación no tiene una pista de video.');
+  if (!(await videoTrack.canDecode())) throw new Error('Este navegador no puede decodificar el video original.');
+  if (signal?.aborted) throw abortError();
+
+  const audioTrack = await input.getPrimaryAudioTrack();
+  const canAudio = audioTrack ? await audioTrack.canDecode() : false;
+  const metrics = await videoTrack.computeFrameRateMetrics().catch(() => null);
+  const fps = metrics && metrics.bestGuessFrameRate > 45 ? 60 : 30;
+
+  const target = new BufferTarget();
+  const output = new Output({
+    format: o.target === 'mp4' ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : new WebMOutputFormat(),
+    target,
+  });
+
+  let conversion: Conversion;
+  try {
+    conversion = await Conversion.init({
+      input,
+      output,
+      video: {
+        codec: o.target === 'mp4' ? 'avc' : 'vp9',
+        frameRate: fps,
+        quality: new Quality({ bitrate: clampBitrate(o.videoBitrate), bitrateMode: 'variable' }),
+        keyFrameInterval: 2,
+      },
+      audio: canAudio
+        ? {
+            codec: o.target === 'mp4' ? 'aac' : 'opus',
+            quality: new Quality({ bitrate: 128_000, bitrateMode: 'variable' }),
+          }
+        : { discard: true },
+      showWarnings: false,
+    });
+  } catch (e) {
+    await output.cancel().catch(() => undefined);
+    throw e instanceof Error ? e : new Error('No se pudo preparar la conversión.');
+  }
+
+  if (signal?.aborted) {
+    await conversion.cancel().catch(() => undefined);
+    throw abortError();
+  }
+  if (!conversion.isValid) {
+    await conversion.cancel().catch(() => undefined);
+    throw new Error('Este navegador no puede convertir el video a ese formato.');
+  }
+
+  conversion.onProgress = (ratio) => o.onProgress?.(Math.min(0.99, Math.max(0, ratio)));
+  const onAbort = () => {
+    void conversion.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    await conversion.execute();
+  } catch (e) {
+    if (signal?.aborted || isAbortError(e)) throw abortError();
+    throw e instanceof Error ? e : new Error('No se pudo convertir el video.');
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+  if (signal?.aborted) throw abortError();
+
+  const buffer = target.buffer;
+  if (!buffer || buffer.byteLength === 0) throw new Error('La conversión no produjo datos.');
+  o.onProgress?.(1);
+  return new Blob([buffer], { type: o.target === 'mp4' ? 'video/mp4' : 'video/webm' });
+}
+
+/**
+ * Convierte una grabación a MP4 o WebM. Primero intenta Mediabunny (WebCodecs) y, si el
+ * navegador no puede, reproduce y recaptura en tiempo real con MediaRecorder.
  */
 export async function convertVideo(srcBlob: Blob, opts: ConvertVideoOptions): Promise<Blob> {
+  if (opts.signal?.aborted) throw abortError();
+
+  // Mediabunny puede convertir aunque MediaRecorder no soporte el formato destino.
+  try {
+    return await convertWithMediabunny(srcBlob, opts);
+  } catch (e) {
+    if (isAbortError(e)) throw e;
+  }
+
   const candidates = opts.mimeCandidates ?? EXPORT_MIMES[opts.target].filter(safeIsTypeSupported);
   if (candidates.length === 0) throw new Error(`Este navegador no puede convertir a ${opts.target.toUpperCase()}.`);
   if (opts.signal?.aborted) throw abortError();
