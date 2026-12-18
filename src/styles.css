@@ -778,6 +778,86 @@ textarea {
   .quick-grid { grid-template-columns: repeat(3, 1fr); }
 }
 
+/* Teléfono en horizontal: pantalla a la izquierda y controles en columna a la derecha */
+@media (orientation: landscape) and (max-height: 600px) {
+  .immersive-page {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 232px;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .immersive-top {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+  .stage-wrap,
+  .studio-body {
+    grid-column: 1;
+    grid-row: 2;
+    min-height: 0;
+  }
+  .immersive-bottom,
+  .studio-bottom {
+    grid-column: 2;
+    grid-row: 2;
+    min-height: 0;
+    overflow-y: auto;
+    border-top: 0;
+    border-left: 1px solid var(--border);
+    padding: 10px;
+    justify-content: flex-start;
+  }
+  .immersive-empty {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .prompter-controls {
+    gap: 12px;
+  }
+  .transport {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .prompter-controls .btn-xl,
+  .prompter-controls.compact .btn-xl {
+    width: 60px;
+    height: 60px;
+  }
+  .speed-row {
+    flex-wrap: wrap;
+  }
+  .progress-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .rec-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .rec-controls .btn,
+  .rec-controls .btn-record {
+    width: 100%;
+    justify-content: center;
+  }
+  .rec-controls .btn-icon {
+    width: 100%;
+  }
+  .rec-controls .mic-meter {
+    margin-left: 0;
+  }
+  .mic-bar {
+    width: 100%;
+    flex: 1;
+  }
+  .panel,
+  .drawer {
+    width: min(360px, 90%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
