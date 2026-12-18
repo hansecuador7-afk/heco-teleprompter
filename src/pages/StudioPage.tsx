@@ -362,7 +362,7 @@ function Studio({ script, scripts }: { script: Script | undefined; scripts: Scri
         <div className="rec-controls">
           {rec.state === 'idle' && countdown === null && (
             <button className="btn btn-record" onClick={() => void beginRecording()} disabled={!cameraLive} aria-label="Iniciar grabación (G)" title="Iniciar grabación (G)">
-              <Icon name="rec" size={18} /> Grabar
+              <Icon name="rec" size={18} className="rec-icon" /> <span className="btn-label">Grabar</span>
             </button>
           )}
           {countdown !== null && (
@@ -386,7 +386,7 @@ function Studio({ script, scripts }: { script: Script | undefined; scripts: Scri
             </button>
           )}
           {rec.state === 'saving' && <span className="muted">Guardando…</span>}
-          <button className="btn btn-icon" onClick={switchCamera} disabled={busy} aria-label="Cambiar de cámara" title="Cambiar de cámara">
+          <button className="btn btn-icon switch-btn" onClick={switchCamera} disabled={busy} aria-label="Cambiar de cámara" title="Cambiar de cámara">
             <Icon name="switch" />
           </button>
           <MicMeter stream={camera.stream} />

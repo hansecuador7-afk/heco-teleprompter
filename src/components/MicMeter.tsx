@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 
 /** Indicador de actividad del micrófono. Solo lee la señal (AnalyserNode); no altera la grabación. */
 export function MicMeter({ stream }: { stream: MediaStream | null }) {
@@ -48,7 +48,7 @@ export function MicMeter({ stream }: { stream: MediaStream | null }) {
     <div className="mic-meter" aria-label={`Nivel del micrófono ${Math.round(level * 100)}%`}>
       <Icon />
       <div className="mic-bar">
-        <span style={{ width: `${Math.round(level * 100)}%` }} className={level > 0.85 ? 'hot' : ''} />
+        <span style={{ '--level': `${Math.round(level * 100)}%` } as CSSProperties} className={level > 0.85 ? 'hot' : ''} />
       </div>
     </div>
   );
