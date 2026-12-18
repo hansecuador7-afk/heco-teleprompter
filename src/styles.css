@@ -782,7 +782,7 @@ textarea {
 @media (orientation: landscape) and (max-height: 600px) {
   .immersive-page {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 232px;
+    grid-template-columns: minmax(0, 1fr) 184px;
     grid-template-rows: auto minmax(0, 1fr);
   }
   .immersive-top {
@@ -805,7 +805,7 @@ textarea {
     overflow-y: auto;
     border-top: 0;
     border-left: 1px solid var(--border);
-    padding: 10px;
+    padding: 8px;
     justify-content: flex-start;
   }
   .immersive-empty {
@@ -832,19 +832,49 @@ textarea {
     align-items: stretch;
     gap: 6px;
   }
+  .transport {
+    gap: 4px;
+  }
+  .transport .btn-icon {
+    width: 34px;
+    height: 34px;
+  }
+  .transport .btn-xl,
+  .prompter-controls .btn-xl {
+    width: 52px;
+    height: 52px;
+  }
+  .speed-row .btn-icon {
+    width: 28px;
+    height: 28px;
+  }
   .rec-controls {
-    flex-direction: row;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto auto;
     justify-content: center;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
   }
   .rec-controls .btn-record {
+    grid-column: 1;
+    grid-row: 1;
     width: 72px;
     height: 72px;
     padding: 0;
     border-radius: 50%;
     box-shadow: 0 6px 18px rgba(229, 57, 53, 0.4);
+  }
+  .rec-controls .switch-btn {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: center;
+  }
+  .rec-controls .btn-record {
+    justify-self: center;
+  }
+  .rec-controls .mic-meter {
+    grid-column: 2;
+    grid-row: 1 / span 2;
   }
   .rec-controls .btn-record .btn-label,
   .rec-controls .btn-record .rec-icon {
