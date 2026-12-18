@@ -69,6 +69,15 @@ export function extensionFromMime(mime: string): 'webm' | 'mp4' {
   return mime.includes('mp4') ? 'mp4' : 'webm';
 }
 
+/**
+ * FPS reales de grabación: si la cámara no entrega más de 45 fps, se graba a 30 fps en vez
+ * de duplicar cuadros hasta 60. El archivo pesa menos y se edita mejor sin perder fluidez.
+ */
+export function recordingFps(requested: number, reported?: number): number {
+  const rounded = Math.max(1, Math.round(requested));
+  return reported && Number.isFinite(reported) ? Math.min(rounded, reported > 45 ? 60 : 30) : rounded;
+}
+
 export function effectiveBitrate(preset: ResolutionPreset, overrideMbps: number): number {
   if (overrideMbps > 0) return Math.min(25, Math.max(1, overrideMbps)) * 1_000_000;
   return preset.bitrate;

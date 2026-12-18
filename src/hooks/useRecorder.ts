@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { extensionFromMime, isRecorderSupported, type FormatOption } from '../lib/media';
+import { isCanvasCaptureSupported, startCanvasCapture, type CanvasCapture } from '../lib/canvasRecorder';
 import { isWebCodecsRecordingSupported, startWebCodecsRecording, type WebCodecsRecorder } from '../lib/webcodecsRecorder';
 import { saveRecording } from '../lib/db';
 import { newId } from '../lib/text';
@@ -54,6 +55,7 @@ export function useRecorder() {
   const stateRef = useRef<RecorderState>('idle');
   const recRef = useRef<MediaRecorder | null>(null);
   const wcRef = useRef<WebCodecsRecorder | null>(null);
+  const canvasRef = useRef<CanvasCapture | null>(null);
   const startingRef = useRef(false);
   const chunksRef = useRef<Blob[]>([]);
   const optsRef = useRef<StartOptions | null>(null);
@@ -135,6 +137,7 @@ export function useRecorder() {
         try {
           wc = await startWebCodecsRecording({
             stream: opts.stream,
+            preview: opts.preview,
             width: opts.width,
             height: opts.height,
             fps: opts.requestedFps,
@@ -170,22 +173,53 @@ export function useRecorder() {
         return;
       }
 
+      // Respaldo MP4 sin WebCodecs (Safari/iPhone/iPad): se dibuja la cámara en un lienzo
+      // y se graba el lienzo a ritmo fijo con MediaRecorder, para evitar saltos y giros.
+      let recordingStream = opts.stream;
+      let canvasCapture: CanvasCapture | null = null;
+      if (opts.format.ext === 'mp4' && isCanvasCaptureSupported()) {
+        try {
+          canvasCapture = await startCanvasCapture({
+            stream: opts.stream,
+            preview: opts.preview,
+            width: opts.width,
+            height: opts.height,
+            fps: opts.requestedFps,
+          });
+          recordingStream = canvasCapture.stream;
+          optsRef.current = { ...opts, width: canvasCapture.width, height: canvasCapture.height };
+        } catch {
+          canvasCapture = null;
+          recordingStream = opts.stream;
+        }
+      }
+
       let rec: MediaRecorder;
       try {
-        rec = new MediaRecorder(opts.stream, {
+        rec = new MediaRecorder(recordingStream, {
           mimeType: opts.format.mime,
           videoBitsPerSecond: opts.videoBitrate,
           audioBitsPerSecond: 192_000,
         });
       } catch {
         // El navegador no acepta la tasa de bits o el formato exacto: se deja que elija.
-        rec = new MediaRecorder(opts.stream);
+        try {
+          rec = new MediaRecorder(recordingStream);
+        } catch (e) {
+          canvasCapture?.stop();
+          startingRef.current = false;
+          optsRef.current = null;
+          throw e instanceof Error ? e : new Error('No se pudo iniciar la grabación.');
+        }
       }
+      canvasRef.current = canvasCapture;
 
       rec.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
       rec.onerror = () => {
+        canvasRef.current?.stop();
+        canvasRef.current = null;
         setError('El grabador se detuvo por un error del navegador.');
       };
       rec.onstop = () => {
@@ -197,6 +231,8 @@ export function useRecorder() {
         resolveRef.current = null;
         rejectRef.current = null;
         recRef.current = null;
+        canvasRef.current?.stop();
+        canvasRef.current = null;
         setRecState('saving');
         if (!current) {
           setRecState('idle');
@@ -246,7 +282,10 @@ export function useRecorder() {
     const rec = recRef.current;
     if (!wc && !rec) return;
     if (wc) wc.pause();
-    else rec!.pause();
+    else {
+      rec!.pause();
+      canvasRef.current?.pause();
+    }
     accumRef.current = elapsedNow();
     setRecState('paused');
     setElapsedMs(accumRef.current);
@@ -258,7 +297,10 @@ export function useRecorder() {
     const rec = recRef.current;
     if (!wc && !rec) return;
     if (wc) wc.resume();
-    else rec!.resume();
+    else {
+      rec!.resume();
+      canvasRef.current?.resume();
+    }
     segStartRef.current = performance.now();
     setRecState('recording');
   }, [setRecState]);

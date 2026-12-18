@@ -269,6 +269,7 @@ textarea {
 }
 .nav-link:hover { background: var(--surface-2); color: var(--text); }
 .nav-link.active { background: var(--surface-2); color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+.sidebar-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); }
 .content { min-width: 0; }
 .tabbar { display: none; }
 
@@ -287,6 +288,33 @@ textarea {
 .quick { display: flex; flex-direction: column; gap: 4px; text-decoration: none; transition: border-color 0.15s ease; }
 .quick:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
 .quick-icon { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); margin-bottom: 8px; }
+
+.home-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.action-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+.action-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.action-card:active { transform: scale(0.99); }
+.action-card.primary {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.action-card .quick-icon { margin-bottom: 0; width: 46px; height: 46px; flex-shrink: 0; }
+.action-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.action-text strong { font-size: 1.08rem; }
+.list-row { display: flex; gap: 8px; align-items: stretch; }
+.list-row .list-item { flex: 1; min-width: 0; justify-content: center; }
+.list-action { flex-shrink: 0; align-self: center; }
+.home-summary { margin: 0; }
 
 .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
 .stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -818,6 +846,10 @@ textarea {
   .toast-region { bottom: 84px; }
   .pip-mode .studio-video { width: 38%; }
   .immersive-top .btn-sm { height: 36px; }
+}
+
+@media (max-width: 599px) {
+  .home-actions { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 899px) and (orientation: landscape) {

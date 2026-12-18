@@ -3,9 +3,11 @@
  *
  * - Video (MP4 ↔ WebM): se decodifica y se vuelve a codificar con Mediabunny (WebCodecs),
  *   que produce un archivo de tasa de cuadros constante y con el índice al principio, sin
- *   subir nada a ningún servidor. Si el navegador no puede usar WebCodecs, se recurre a
- *   reproducir la grabación en un <video> oculto y recapturarla en tiempo real con
- *   `captureStream()` + `MediaRecorder` (tarda aproximadamente lo que dura el video).
+ *   subir nada a ningún servidor. Solo se usa en navegadores Chromium, donde está probado
+ *   (en WebKit/Safari e iOS WebCodecs tiene fallos conocidos que cuelgan o tumban la
+ *   pestaña); en el resto se recurre a reproducir la grabación en un <video> oculto y
+ *   recapturarla en tiempo real con `captureStream()` + `MediaRecorder` (tarda
+ *   aproximadamente lo que dura el video).
  * - Audio WAV: se decodifica la pista de audio con Web Audio y se escribe un WAV PCM de
  *   16 bits (sin pérdida) con `encodeWav`.
  *
@@ -24,6 +26,7 @@ import {
   Quality,
   WebMOutputFormat,
 } from 'mediabunny';
+import { isWebCodecsRecordingSupported } from './webcodecsRecorder';
 
 export type VideoExportExt = 'mp4' | 'webm';
 export type ExportFormat = 'original' | VideoExportExt | 'wav';
@@ -477,11 +480,13 @@ async function convertWithMediabunny(srcBlob: Blob, o: ConvertVideoOptions): Pro
 export async function convertVideo(srcBlob: Blob, opts: ConvertVideoOptions): Promise<Blob> {
   if (opts.signal?.aborted) throw abortError();
 
-  // Mediabunny puede convertir aunque MediaRecorder no soporte el formato destino.
-  try {
-    return await convertWithMediabunny(srcBlob, opts);
-  } catch (e) {
-    if (isAbortError(e)) throw e;
+  // Mediabunny (WebCodecs) solo en Chromium; en Safari/iOS y Firefox se usa MediaRecorder.
+  if (isWebCodecsRecordingSupported()) {
+    try {
+      return await convertWithMediabunny(srcBlob, opts);
+    } catch (e) {
+      if (isAbortError(e)) throw e;
+    }
   }
 
   const candidates = opts.mimeCandidates ?? EXPORT_MIMES[opts.target].filter(safeIsTypeSupported);

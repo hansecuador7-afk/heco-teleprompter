@@ -3,11 +3,9 @@ import { Icon, Logo, type IconName } from './Icons';
 
 const NAV: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: '/', label: 'Inicio', icon: 'home', end: true },
-  { to: '/guiones', label: 'Mis guiones', icon: 'doc' },
-  { to: '/teleprompter', label: 'Teleprompter', icon: 'scroll' },
-  { to: '/estudio', label: 'Estudio', icon: 'video' },
+  { to: '/guiones', label: 'Guiones', icon: 'doc' },
+  { to: '/estudio', label: 'Grabar', icon: 'video' },
   { to: '/grabaciones', label: 'Grabaciones', icon: 'film' },
-  { to: '/configuracion', label: 'Configuración', icon: 'settings' },
 ];
 
 export function AppShell() {
@@ -26,6 +24,12 @@ export function AppShell() {
             </NavLink>
           ))}
         </nav>
+        <div className="sidebar-foot">
+          <NavLink to="/configuracion" className="nav-link">
+            <Icon name="settings" />
+            <span>Configuración</span>
+          </NavLink>
+        </div>
       </aside>
 
       <main className="content">

@@ -11,6 +11,7 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "e2e": "node e2e/export-formats.e2e.mjs",
+    "e2e:ios": "node e2e/ios-fallback.e2e.mjs",
     "icons": "node scripts/make-icons.mjs"
   },
   "devDependencies": {

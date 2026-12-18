@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getAllRecordingMeta, getStorageEstimate } from '../lib/db';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
-import { formatBytes, formatDate, formatDuration, countWords } from '../lib/text';
+import { formatBytes, formatDate, countWords } from '../lib/text';
 import { useScripts } from '../state/ScriptsContext';
 import type { RecordingMeta } from '../types';
-import { Icon, type IconName } from '../components/Icons';
-import { Empty, Stat } from '../components/ui';
+import { Icon } from '../components/Icons';
+import { Empty } from '../components/ui';
 import { useToast } from '../state/ToastContext';
 
 function greeting(): string {
@@ -35,20 +35,12 @@ export default function Dashboard() {
     () => [...scripts].sort((a, b) => (b.lastUsedAt ?? b.updatedAt) - (a.lastUsedAt ?? a.updatedAt)).slice(0, 4),
     [scripts],
   );
-  const totalWords = useMemo(() => scripts.reduce((n, s) => n + countWords(s.content), 0), [scripts]);
-  const totalMs = recordings.reduce((n, r) => n + r.durationMs, 0);
-  const recordingBytes = recordings.reduce((n, r) => n + r.size, 0);
+  const readLink = recent[0] ? `/teleprompter/${recent[0].id}` : '/teleprompter';
 
   async function newScript() {
     const s = await createScript();
     if (s) navigate(`/editor/${s.id}`);
   }
-
-  const actions: { to: string; label: string; icon: IconName; desc: string }[] = [
-    { to: '/teleprompter', label: 'Teleprompter', icon: 'scroll', desc: 'Leer un guion con desplazamiento' },
-    { to: '/estudio', label: 'Estudio', icon: 'video', desc: 'Grabar cámara y micrófono' },
-    { to: '/grabaciones', label: 'Grabaciones', icon: 'film', desc: 'Revisar y descargar videos' },
-  ];
 
   return (
     <div className="page">
@@ -60,53 +52,63 @@ export default function Dashboard() {
             Te saluda Hans. Graba tu video de la manera más fácil posible, sin limitaciones de cantidad de texto.
           </p>
         </div>
-        <button className="btn btn-primary" onClick={newScript}>
-          <Icon name="plus" /> Nuevo guion
-        </button>
+        <div className="head-actions">
+          <Link to="/configuracion" className="btn btn-icon btn-ghost" aria-label="Configuración" title="Configuración">
+            <Icon name="settings" />
+          </Link>
+          <button className="btn btn-primary" onClick={newScript}>
+            <Icon name="plus" /> Nuevo guion
+          </button>
+        </div>
       </header>
 
-      <section className="quick-grid">
-        {actions.map((a) => (
-          <Link key={a.to} to={a.to} className="card quick">
-            <span className="quick-icon">
-              <Icon name={a.icon} size={22} />
+      <section className="home-actions" aria-label="Acciones principales">
+        <Link to="/estudio" className="action-card primary">
+          <span className="quick-icon">
+            <Icon name="video" size={24} />
+          </span>
+          <span className="action-text">
+            <strong>Grabar video</strong>
+            <span className="muted small">Abre la cámara y graba con tu guion en pantalla.</span>
+          </span>
+        </Link>
+        <Link to={readLink} className="action-card">
+          <span className="quick-icon">
+            <Icon name="scroll" size={24} />
+          </span>
+          <span className="action-text">
+            <strong>Leer guion</strong>
+            <span className="muted small">
+              {recent.length > 0 ? 'Desplaza el texto para leer frente a la cámara.' : 'Crea o elige un guion para leerlo.'}
             </span>
-            <strong>{a.label}</strong>
-            <span className="muted small">{a.desc}</span>
-          </Link>
-        ))}
-      </section>
-
-      <section className="stats card">
-        <Stat label="Guiones" value={scripts.length} />
-        <Stat label="Palabras escritas" value={totalWords.toLocaleString('es')} />
-        <Stat label="Grabaciones" value={recordings.length} />
-        <Stat label="Tiempo grabado" value={formatDuration(totalMs)} />
-        <Stat
-          label="Almacenamiento usado"
-          value={storage ? formatBytes(storage.usage) : '—'}
-        />
+          </span>
+        </Link>
       </section>
 
       <div className="two-col">
         <section>
           <div className="section-head">
-            <h2>Últimos guiones</h2>
-            <Link to="/guiones" className="link">Ver todos</Link>
+            <h2>Guiones recientes</h2>
+            <Link to="/guiones" className="link">
+              Ver todos
+            </Link>
           </div>
           {loading ? null : recent.length === 0 ? (
             <Empty icon="doc" title="Aún no tienes guiones">
-              Crea el primero o importa un archivo TXT desde Mis guiones.
+              Pulsa «Nuevo guion» o importa un archivo TXT desde Guiones.
             </Empty>
           ) : (
             <ul className="list">
               {recent.map((s) => (
-                <li key={s.id}>
+                <li key={s.id} className="list-row">
                   <Link to={`/editor/${s.id}`} className="list-item">
                     <span className="list-title">{s.favorite && '★ '}{s.title}</span>
                     <span className="muted small">
                       {countWords(s.content)} palabras · {formatDate(s.lastUsedAt ?? s.updatedAt)}
                     </span>
+                  </Link>
+                  <Link to={`/teleprompter/${s.id}`} className="btn btn-sm list-action" aria-label={`Leer «${s.title}»`}>
+                    <Icon name="play" size={14} /> Leer
                   </Link>
                 </li>
               ))}
@@ -116,12 +118,14 @@ export default function Dashboard() {
 
         <section>
           <div className="section-head">
-            <h2>Últimas grabaciones</h2>
-            <Link to="/grabaciones" className="link">Ver todas</Link>
+            <h2>Grabaciones recientes</h2>
+            <Link to="/grabaciones" className="link">
+              Ver todas
+            </Link>
           </div>
           {recordings.length === 0 ? (
             <Empty icon="film" title="Sin grabaciones">
-              Tus videos aparecerán aquí después de grabarlos en el Estudio.
+              Tus videos aparecerán aquí después de grabarlos.
             </Empty>
           ) : (
             <ul className="list">
@@ -130,14 +134,13 @@ export default function Dashboard() {
                   <Link to={`/grabaciones/${r.id}`} className="list-item">
                     <span className="list-title">{r.name}</span>
                     <span className="muted small">
-                      {formatDuration(r.durationMs)} · {r.height}p · {formatBytes(r.size)}
+                      {formatBytes(r.size)} · {r.height}p · {r.extension.toUpperCase()}
                     </span>
                   </Link>
                 </li>
               ))}
             </ul>
           )}
-          {recordingBytes > 0 && <p className="muted small">Grabaciones: {formatBytes(recordingBytes)} en este dispositivo.</p>}
         </section>
       </div>
 
@@ -158,6 +161,13 @@ export default function Dashboard() {
           )}
         </section>
       )}
+
+      <p className="muted small home-summary">
+        {scripts.length} {scripts.length === 1 ? 'guion' : 'guiones'} · {recordings.length}{' '}
+        {recordings.length === 1 ? 'grabación' : 'grabaciones'}
+        {storage ? ` · ${formatBytes(storage.usage)} usados en este dispositivo` : ''}. Todo se guarda solo en este
+        dispositivo.
+      </p>
     </div>
   );
 }

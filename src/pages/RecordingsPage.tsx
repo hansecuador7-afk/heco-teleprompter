@@ -72,7 +72,7 @@ export default function RecordingsPage() {
           </p>
         </div>
         <Link to="/estudio" className="btn btn-primary">
-          <Icon name="video" /> Ir al estudio
+          <Icon name="video" /> Grabar video
         </Link>
       </header>
 
@@ -80,7 +80,7 @@ export default function RecordingsPage() {
         <p className="muted">Cargando…</p>
       ) : items.length === 0 ? (
         <Empty icon="film" title="Aún no hay grabaciones">
-          Graba desde el Estudio y tu video aparecerá aquí para revisarlo y descargarlo.
+          Graba desde «Grabar» y tu video aparecerá aquí para revisarlo y descargarlo.
         </Empty>
       ) : (
         <ul className="rec-list">

@@ -283,6 +283,16 @@ async function main() {
     const recText = (await badge.textContent()) ?? '';
     check('La grabación avanza y muestra REC', /REC/.test(recText), recText.trim());
 
+    // Bloquea el hilo principal a propósito: el grabador debe rellenar los cuadros que
+    // falten sin saltarse marcas de tiempo (el archivo tiene que seguir siendo de tasa fija).
+    await page.evaluate(() => {
+      const end = performance.now() + 700;
+      while (performance.now() < end) {
+        // espera ocupada
+      }
+    });
+    await page.waitForTimeout(500);
+
     await page.getByRole('button', { name: 'Finalizar grabación' }).click();
     await page.waitForURL(/#\/grabaciones\/rec_/, { timeout: 20000 });
     await page.locator('video.player').waitFor({ state: 'visible', timeout: 15000 });
